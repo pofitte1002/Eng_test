@@ -1182,7 +1182,7 @@ function irrQueue(mode, forced) {
     }
     return q;
   }
-  const items = forced ? forced.filter(v => v.pp) : mode === 'review' ? choose(sel.filter(v => v.w > 0 && level(v) < 2), n) : choose(sel, n);
+  const items = forced ? forced.filter(v => v.pp) : mode === 'review' ? choose(sel.filter(v => v.w > 0 && level(v) < 2), n) : mode === 'new' ? choose(sel.filter(v => level(v) === 0), n) : choose(sel, n);
   const all = ['irr-mc', 'irr-type', 'irr-spell', 'irr-ko'];
   // hard mode leans on writing the forms from memory instead of recognising them
   const hardMix = ['irr-type', 'irr-type', 'irr-ko', 'irr-spell', 'irr-mc'];
@@ -1195,6 +1195,7 @@ function irrView() {
   const s = deckStats({ items: sel }), n = s.n || 1;
   const all = deckStats(D);
   const wrong = drill.filter(v => v.w > 0 && level(v) < 2).length;
+  const fresh = drill.filter(v => level(v) === 0).length;
   const modes = [
     { id: 'irr-mc', name: '과거·과거분사 고르기', sub: '두 형태를 한 문제에서 고르기', icon: I.choice, ok: drill.length > 0 },
     { id: 'irr-type', name: '3단 변화 쓰기', sub: '과거·과거분사 직접 입력', icon: I.pencil, ok: drill.length > 0 },
@@ -1203,6 +1204,7 @@ function irrView() {
     { id: 'match', name: '짝 맞추기', sub: '원형과 과거분사 연결', icon: I.match, ok: drill.length >= 2 },
     { id: 'flash', name: '플래시카드', sub: '뒤집어 보며 외우기', icon: I.cards, ok: sel.length > 0 },
     { id: 'review', name: '오답 복습', sub: wrong ? `헷갈리는 ${wrong}개` : '틀린 동사가 없어요', icon: I.redo, ok: wrong > 0 },
+    { id: 'new', name: '새 동사만', sub: fresh ? `아직 안 푼 ${fresh}개` : '새 동사를 다 풀었어요', icon: I.star, ok: fresh > 0 },
   ];
   const chip = (act, v, label, on) => `<button data-act="${act}" data-v="${v}" aria-pressed="${on}">${label}</button>`;
   const hide = !!st.irrHide;
@@ -1265,6 +1267,7 @@ function deckView() {
   const wordsM = withM.filter(i => i.k === 'w');
   const sentences = d.items.filter(i => i.k === 's' && words(termInfo(i.t).main).length >= 2);
   const own = sentences.filter(i => !i.gen);
+  const fresh = d.items.filter(i => level(i) === 0 && kindsFor(i).length).length;
   const modes = [
     { id: 'match', name: '짝 맞추기', sub: '영어와 뜻을 탭해서 연결', icon: I.match, ok: withM.length >= 3 },
     { id: 'mc', name: '뜻 고르기', sub: '4개 중 정답 고르기', icon: I.choice, ok: withM.length >= 3 },
@@ -1273,6 +1276,7 @@ function deckView() {
     { id: 'flash', name: '플래시카드', sub: '뒤집어 보며 외우기', icon: I.cards, ok: d.items.length > 0 },
     { id: 'transform', name: '문장 변형', sub: s.g ? `확장 문장 ${s.g}개로 연습` : '아래에서 먼저 늘려 주세요', icon: I.grow, ok: s.g > 0 },
     { id: 'review', name: '오답 복습', sub: s.wrong ? `아직 헷갈리는 ${s.wrong}개` : '틀린 항목이 없어요', icon: I.redo, ok: s.wrong > 0 },
+    { id: 'new', name: '새 항목만', sub: fresh ? `아직 안 푼 ${fresh}개` : '새 항목을 다 풀었어요', icon: I.star, ok: fresh > 0 },
   ];
   const list = UI.showAll ? d.items : d.items.slice(0, 8);
   const cnt = DB.settings.count;
@@ -1388,6 +1392,8 @@ function choose(items, n) {
 
 function buildQueue(mode, d, forced) {
   if (d.id === 'IRR' || d.id === 'IRRH') return irrQueue(mode, forced);
+  // 새 항목만: never-answered items, quizzed like a normal lesson
+  if (mode === 'new') return buildQueue('mixed', d, choose(d.items.filter(i => level(i) === 0 && kindsFor(i).length), DB.settings.count || 9999));
   const pool = d.items;
   const n = DB.settings.count || 9999;
   const quizzable = pool.filter(it => kindsFor(it).length);
