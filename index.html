@@ -367,7 +367,50 @@ svg.i .f { fill: currentColor; stroke: none; }
 /* ---------- storage ---------- */
 const KEY = 'wordtile.v1';
 function loadDB() { try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; } }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {} }
+let saveFailed = false;
+// Another tab, or a page Safari resumed from memory, may hold older progress than what is stored.
+// Answer counts only ever grow, so before writing we fold in what is already saved instead of overwriting it.
+function mergeStats(into, from) {
+  if (!into || !from) return false;
+  const before = into.c + into.w + (into.last || 0);
+  if ((from.c || 0) > into.c) into.c = from.c;
+  if ((from.w || 0) > into.w) into.w = from.w;
+  if ((from.last || 0) > (into.last || 0)) into.last = from.last;
+  return into.c + into.w + (into.last || 0) !== before;
+}
+const dayNum = k => { const [y, m, d] = String(k).split('-').map(Number); return y ? new Date(y, m - 1, d).getTime() : 0; };
+function syncFromStorage() {
+  const st = loadDB();
+  if (!st || !Array.isArray(st.decks) || !DB) return false;
+  let changed = false;
+  // deleted decks are remembered so an older copy of the page cannot bring them back
+  const gone = new Set([...(DB.deleted || []), ...(st.deleted || [])]);
+  if (gone.size) { DB.deleted = [...gone]; const n = DB.decks.length; DB.decks = DB.decks.filter(d => !gone.has(d.id)); if (DB.decks.length !== n) changed = true; }
+  const mine = new Map(DB.decks.map(d => [d.id, d]));
+  for (const sd of st.decks) {
+    const d = mine.get(sd.id);
+    if (!d) { if (!gone.has(sd.id)) { DB.decks.push(sd); changed = true; } continue; }
+    const items = new Map(d.items.map(i => [i.id, i]));
+    for (const si of sd.items || []) if (mergeStats(items.get(si.id), si)) changed = true;
+  }
+  DB.irr = DB.irr || {};
+  for (const [k, v] of Object.entries(st.irr || {})) {
+    if (!DB.irr[k]) { DB.irr[k] = v; changed = true; } else if (mergeStats(DB.irr[k], v)) changed = true;
+  }
+  if ((st.xp || 0) > (DB.xp || 0)) { DB.xp = st.xp; changed = true; }
+  const ss = st.streak, ms = DB.streak;
+  if (ss && ss.last && ms && (dayNum(ss.last) > dayNum(ms.last) || (ss.last === ms.last && ss.days > ms.days))) { DB.streak = { ...ss }; changed = true; }
+  return changed;
+}
+function save() {
+  try {
+    syncFromStorage();
+    localStorage.setItem(KEY, JSON.stringify(DB));
+    saveFailed = false;
+  } catch (e) {
+    if (!saveFailed) { saveFailed = true; setTimeout(() => toast('진도를 저장하지 못했어요. 개인정보 보호 모드이거나 저장 공간이 부족한지 확인해 주세요.'), 0); }
+  }
+}
 
 /* ---------- small utils ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -1695,7 +1738,7 @@ function flashView() {
 function flashAnswer(know) {
   const it = F.queue[F.idx]; if (!it) return;
   if (know) { F.known++; if (!F.again.has(it.id)) record(it, true); chime(true); }
-  else { F.again.set(it.id, it); F.queue.push(it); it.w++; it.last = Date.now(); buzz(60); }
+  else { if (!F.again.has(it.id)) { it.w++; it.last = Date.now(); } F.again.set(it.id, it); F.queue.push(it); buzz(60); }
   save();
   F.idx++; F.flipped = false;
   if (F.idx >= F.queue.length) {
@@ -1936,7 +1979,7 @@ const ACT = {
   'set-count': el => { DB.settings.count = +el.dataset.v; save(); render(); },
   'toggle': el => { const k = el.dataset.k; DB.settings[k] = !DB.settings[k]; if (k === 'irrHide') UI.revealed.clear(); save(); render(); },
   'ask-delete': () => { UI.modal = { type: 'delete' }; render(); },
-  'delete': () => { DB.decks = DB.decks.filter(d => d.id !== UI.deckId); save(); UI.modal = null; UI.screen = 'home'; render(true); toast('단어장을 삭제했어요'); },
+  'delete': () => { DB.deleted = (DB.deleted || []).concat(UI.deckId); DB.decks = DB.decks.filter(d => d.id !== UI.deckId); save(); UI.modal = null; UI.screen = 'home'; render(true); toast('단어장을 삭제했어요'); },
   'start': el => el.dataset.mode === 'flash' ? startFlash() : startLesson(el.dataset.mode),
   'say': (el, e) => { e.stopPropagation(); speak(el.dataset.t, !!el.dataset.slow); },
   'opt': el => { const q = curQ(); if (L.answered) return; if (el.dataset.g) { q.groups[el.dataset.g].sel = +el.dataset.i; renderLesson(); return; } q.sel = +el.dataset.i; const ot = q.opts[q.sel]; if (q.kind === 'mc-ko' && DB.settings.autoplay) speak(ot); renderLesson(); },
@@ -2007,6 +2050,14 @@ const app = $('#app');
   e.preventDefault();
   if (t === 'drop' && e.dataTransfer.files[0]) { UI.addTo = UI.screen === 'deck' ? UI.deckId : null; importChosen(e.dataTransfer.files[0]); }
 }));
+
+function refreshFromStorage() {
+  if (!syncFromStorage()) return;
+  if (UI.screen !== 'lesson' && UI.screen !== 'flash') render();
+}
+window.addEventListener('storage', e => { if (e.key === KEY) refreshFromStorage(); });
+window.addEventListener('pageshow', e => { if (e.persisted) refreshFromStorage(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshFromStorage(); });
 
 render(true);
 </script>
